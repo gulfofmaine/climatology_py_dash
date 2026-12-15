@@ -26,6 +26,7 @@ double-instrument if enabled alongside this module.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -345,10 +346,15 @@ def install_marimo_hook() -> bool:
     marimo has no public hook-registration API, and it does not log cell
     exceptions -- ``cell_runner._finalize_run_result`` parks them on
     ``RunResult.exception`` and writes the formatted traceback straight to the
-    frontend. Appending to the private list that
-    ``marimo._runtime.runner.hooks.create_default_hooks`` copies into every
-    kernel's hooks is the only way to see them. Kernels are built per session,
-    after this module is imported at app startup, so they all pick this up.
+    frontend. ``marimo._runtime.runner.hooks.create_default_hooks`` builds each
+    kernel's post-execution hooks from the factory
+    ``hooks_post_execution.create_post_execution_hooks()``, looking it up on
+    the module at call time. This replaces that module attribute with a
+    wrapper that appends ``_capture_cell_exception`` to the list the factory
+    returns. Kernels are built per session, after this module is imported at
+    app startup, so they all pick this up. The wrapper is marked, so repeated
+    calls never wrap twice, and it never adds our hook twice. Requires
+    marimo >= 0.26 (older versions used a module-level list).
 
     Returns False (rather than raising) if marimo's internals have moved --
     production then degrades to "no cell errors reported, plus one Sentry
@@ -361,16 +367,25 @@ def install_marimo_hook() -> bool:
     try:
         from marimo._runtime.runner import hooks_post_execution as marimo_hooks
 
-        hooks = marimo_hooks.POST_EXECUTION_HOOKS
-        if not isinstance(hooks, list):
-            msg = f"expected a list, got {type(hooks)}"
+        original = marimo_hooks.create_post_execution_hooks
+        if not callable(original):
+            msg = f"expected a callable, got {type(original)}"
             raise TypeError(msg)
-        if _capture_cell_exception not in hooks:
-            hooks.append(_capture_cell_exception)
+        if not getattr(original, "_climatology_sentry_wrapped", False):
+
+            @functools.wraps(original)
+            def wrapper() -> list[Any]:
+                hooks = original()
+                if _capture_cell_exception not in hooks:
+                    hooks.append(_capture_cell_exception)
+                return hooks
+
+            wrapper._climatology_sentry_wrapped = True  # type: ignore[attr-defined]
+            marimo_hooks.create_post_execution_hooks = wrapper
     except Exception:  # noqa: BLE001
         sentry_sdk.capture_message(
-            "marimo's POST_EXECUTION_HOOKS is not where monitoring.py expects "
-            "it; notebook cell errors are NOT being reported",
+            "marimo's create_post_execution_hooks is not where monitoring.py "
+            "expects it; notebook cell errors are NOT being reported",
             level="error",
         )
         return False
