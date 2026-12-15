@@ -22,7 +22,9 @@ def test_air_temp(page: Page) -> None:
 
     page.get_by_text("Select...").click()
     page.get_by_role("option", name="44007").click()
-    page.get_by_role("option", name="44008").click()
+    # e2e stations must have NERACOOS-hosted readings: a hung third-party
+    # ERDDAP stalls the marimo kernel and the table export never starts.
+    page.get_by_role("option", name="44013").click()
     page.get_by_role("listbox", name="Suggestions").press("Escape")
 
     expect(page.get_by_text("Resampled to daily means for")).to_be_visible()

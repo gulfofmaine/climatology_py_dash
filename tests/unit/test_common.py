@@ -17,16 +17,16 @@ TIME_INDEX = "time (UTC)"
 
 # A real climatology timeseries, as Buoy Barn describes it, narrowed to a couple
 # of days so the recorded response stays small.
-NDBC_SST = {
+B01_AIR_TEMP = {
     "depth": None,
     "data_type": {
-        "long_name": "Sea Surface Temperature",
-        "standard_name": "sea_surface_temperature",
-        "units": "degree_C",
+        "long_name": "Air Temperature",
+        "standard_name": "air_temperature",
+        "units": "celsius",
     },
-    "server": "http://erddap.sensors.ioos.us/erddap",
-    "dataset": "gov-ndbc-44027",
-    "variable": "sea_surface_temperature",
+    "server": "https://data.neracoos.org/erddap",
+    "dataset": "B01_met",
+    "variable": "air_temperature",
     "constraints": {"time>=": "2024-07-01T00:00:00Z", "time<=": "2024-07-03T00:00:00Z"},
 }
 
@@ -368,10 +368,10 @@ def test_erddap_client_sets_a_timeout():
 
 
 def test_erddap_download_url_carries_the_dataset_and_variable():
-    url = common.erddap_download_url(NDBC_SST)
+    url = common.erddap_download_url(B01_AIR_TEMP)
 
-    assert "gov-ndbc-44027" in url
-    assert "sea_surface_temperature" in url
+    assert "B01_met" in url
+    assert "air_temperature" in url
 
 
 def test_logo_data_uri_is_an_encoded_png():
@@ -380,7 +380,7 @@ def test_logo_data_uri_is_an_encoded_png():
 
 @pytest.mark.vcr
 def test_load_ts_from_erddap_returns_the_requested_timeseries():
-    df = common.load_ts_from_erddap(NDBC_SST)
+    df = common.load_ts_from_erddap(B01_AIR_TEMP)
 
     assert df.index.name == TIME_INDEX
     assert isinstance(df.index, pd.DatetimeIndex)
@@ -392,11 +392,11 @@ def test_load_ts_from_erddap_returns_the_requested_timeseries():
 def test_load_ts_from_erddap_raises_for_a_dataset_that_is_not_there(sentry_events):
     """ERDDAP answers a rejected request with a body pandas cannot parse, so
     this failure has to be caught as well as the transport ones."""
-    missing = {**NDBC_SST, "dataset": "gov-ndbc-does-not-exist"}
+    missing = {**B01_AIR_TEMP, "dataset": "B01_does_not_exist"}
 
     with pytest.raises(
         common.ErddapLoadError,
-        match="gov-ndbc-does-not-exist",
+        match="B01_does_not_exist",
     ) as excinfo:
         common.load_ts_from_erddap(missing)
 
@@ -406,8 +406,8 @@ def test_load_ts_from_erddap_raises_for_a_dataset_that_is_not_there(sentry_event
     assert len(sentry_events) == 1
     event = sentry_events[0]
     assert event["level"] == "warning"
-    assert event["fingerprint"] == ["erddap-load", NDBC_SST["server"]]
-    assert event["tags"]["dataset"] == "gov-ndbc-does-not-exist"
+    assert event["fingerprint"] == ["erddap-load", B01_AIR_TEMP["server"]]
+    assert event["tags"]["dataset"] == "B01_does_not_exist"
 
     # Carried on the exception so a caller can offer it back to
     # common.admonition(sentry_event_id=...) and let a feedback submission be
@@ -418,7 +418,7 @@ def test_load_ts_from_erddap_raises_for_a_dataset_that_is_not_there(sentry_event
     # a fresh, disconnected one -- see monitoring.report()'s docstring for why
     # that depends on reporting from inside the span, not after it has closed.
     assert event["contexts"]["trace"]["op"] == "http.client"
-    assert "gov-ndbc-does-not-exist" in event["transaction"]
+    assert "B01_does_not_exist" in event["transaction"]
 
 
 class FakeErddapResponse:
@@ -449,8 +449,8 @@ def test_load_ts_from_erddap_fetches_fresh_data_every_call(monkeypatch):
 
     monkeypatch.setattr(requests, "get", fake_get)
 
-    first = common.load_ts_from_erddap(NDBC_SST)
-    second = common.load_ts_from_erddap(NDBC_SST)
+    first = common.load_ts_from_erddap(B01_AIR_TEMP)
+    second = common.load_ts_from_erddap(B01_AIR_TEMP)
 
     assert len(calls) == 2
     assert calls[0][0] == calls[1][0]
@@ -460,20 +460,20 @@ def test_load_ts_from_erddap_fetches_fresh_data_every_call(monkeypatch):
 
 @pytest.mark.vcr
 def test_load_ts_names_the_value_column():
-    df = common.load_ts(NDBC_SST, "Sea Surface Temperature")
+    df = common.load_ts(B01_AIR_TEMP, "Air Temperature")
 
-    assert df.columns[0] == "Sea Surface Temperature"
+    assert df.columns[0] == "Air Temperature"
 
 
 @pytest.mark.vcr
 def test_load_ts_hands_back_a_fresh_frame_each_call():
     """Mutating the cached frame used to poison every later read of it."""
-    first = common.load_ts(NDBC_SST, "Sea Surface Temperature")
-    del first["Sea Surface Temperature"]
+    first = common.load_ts(B01_AIR_TEMP, "Air Temperature")
+    del first["Air Temperature"]
 
-    second = common.load_ts(NDBC_SST, "Sea Surface Temperature")
+    second = common.load_ts(B01_AIR_TEMP, "Air Temperature")
 
-    assert "Sea Surface Temperature" in second.columns
+    assert "Air Temperature" in second.columns
 
 
 class FakePlatformResponse:
@@ -535,8 +535,8 @@ def test_load_ts_caches_within_the_same_hour(monkeypatch):
     monkeypatch.setattr(common, "load_ts_from_erddap", fake_load_ts_from_erddap)
     monkeypatch.setattr(common, "_cache_hour", lambda: "2026-08-18T00")
 
-    common.load_ts(NDBC_SST, "Sea Surface Temperature")
-    common.load_ts(NDBC_SST, "Sea Surface Temperature")
+    common.load_ts(B01_AIR_TEMP, "Air Temperature")
+    common.load_ts(B01_AIR_TEMP, "Air Temperature")
 
     assert len(calls) == 1
 
@@ -552,10 +552,10 @@ def test_load_ts_refetches_on_a_new_hour(monkeypatch):
     monkeypatch.setattr(common, "load_ts_from_erddap", fake_load_ts_from_erddap)
 
     monkeypatch.setattr(common, "_cache_hour", lambda: "2026-08-18T00")
-    common.load_ts(NDBC_SST, "Sea Surface Temperature")
+    common.load_ts(B01_AIR_TEMP, "Air Temperature")
 
     monkeypatch.setattr(common, "_cache_hour", lambda: "2026-08-18T01")
-    common.load_ts(NDBC_SST, "Sea Surface Temperature")
+    common.load_ts(B01_AIR_TEMP, "Air Temperature")
 
     assert len(calls) == 2
 
