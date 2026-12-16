@@ -279,8 +279,9 @@ def test_report_from_inside_an_active_span_inherits_its_trace(sentry_events):
 # notebook cell errors silently going unreported in production.
 
 
-def test_marimo_still_exposes_the_post_execution_hook_list():
-    assert isinstance(hooks_post_execution.POST_EXECUTION_HOOKS, list)
+def test_marimo_still_exposes_the_post_execution_hook_factory():
+    assert callable(hooks_post_execution.create_post_execution_hooks)
+    assert isinstance(hooks_post_execution.create_post_execution_hooks(), list)
 
 
 def test_our_hook_reaches_the_hooks_new_kernels_are_built_from(monkeypatch):
@@ -293,8 +294,40 @@ def test_our_hook_reaches_the_hooks_new_kernels_are_built_from(monkeypatch):
 
 
 def test_the_post_execution_hook_signature_is_still_three_arguments():
-    hook = hooks_post_execution.POST_EXECUTION_HOOKS[0]
+    hook = hooks_post_execution.create_post_execution_hooks()[0]
     assert len(inspect.signature(hook).parameters) == 3
+
+
+def test_installing_twice_registers_our_hook_exactly_once(monkeypatch):
+    monkeypatch.setattr(
+        hooks_post_execution,
+        "create_post_execution_hooks",
+        hooks_post_execution.create_post_execution_hooks,
+    )
+    for _ in range(2):
+        monkeypatch.setattr(monitoring._state, "hook_installed", False)
+        assert monitoring.install_marimo_hook() is True
+
+    hooks = create_default_hooks().post_execution_hooks
+    assert hooks.count(monitoring._capture_cell_exception) == 1
+
+
+def test_wrapping_keeps_marimos_own_post_execution_hooks(monkeypatch):
+    monkeypatch.setattr(
+        hooks_post_execution,
+        "create_post_execution_hooks",
+        hooks_post_execution.create_post_execution_hooks,
+    )
+    monkeypatch.setattr(monitoring._state, "hook_installed", False)
+    original = hooks_post_execution.create_post_execution_hooks
+    # Unwrap if an earlier test already installed our wrapper.
+    original = getattr(original, "__wrapped__", original)
+
+    assert monitoring.install_marimo_hook() is True
+
+    wrapped = hooks_post_execution.create_post_execution_hooks()
+    assert len(wrapped) == len(original()) + 1
+    assert wrapped[-1] is monitoring._capture_cell_exception
 
 
 # --- html_head ---------------------------------------------------------
